@@ -120,6 +120,32 @@ jobs:
           echo "产物名称：$ASSET"
           echo "发布判断：$REASON"
 
+      - name: 阶段 1 小结
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          ASSET: ${{ steps.version.outputs.asset }}
+          PUBLISH: ${{ steps.version.outputs.publish }}
+          REASON: ${{ steps.version.outputs.reason }}
+        shell: bash
+        run: |
+          {
+            echo "## 阶段 1：计算版本号"
+            echo
+            echo "- **整体结果：** ${JOB_STATUS}"
+            echo "- **本次版本：** ${VERSION:+v}${VERSION:-未计算}"
+            echo "- **标签：** ${TAG:-未计算}"
+            echo "- **产物名称：** ${ASSET:-未计算}"
+            echo "- **发布判断：** ${REASON:-未获取}"
+            if [[ "${JOB_STATUS}" != "success" ]]; then
+              echo "- **后续处理：** 构建阶段不会执行。"
+            elif [[ "${PUBLISH}" != "true" ]]; then
+              echo "- **后续处理：** 本次不发布，发布阶段会跳过。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build:
     name: 构建安装包
     needs: prepare
@@ -218,6 +244,31 @@ jobs:
           path: bin/${{ needs.prepare.outputs.asset }}
           if-no-files-found: error
           retention-days: 1
+
+      - name: 阶段 2 小结
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ASSET: ${{ needs.prepare.outputs.asset }}
+          SIZE: ${{ steps.verify.outputs.size }}
+          SHA256: ${{ steps.verify.outputs.sha256 }}
+        run: |
+          {
+            echo "## 阶段 2：构建安装包"
+            echo
+            echo "- **整体结果：** ${JOB_STATUS}"
+            echo "- **版本：** v${VERSION:-未计算}"
+            echo "- **产物：** ${ASSET:-未生成}"
+            echo "- **大小：** ${SIZE:-未获取} 字节"
+            echo "- **SHA256：** ${SHA256:-未获取}"
+            if [[ "${JOB_STATUS}" == "success" ]]; then
+              echo "- **结论：** 安装包已校验并上传 artifact。"
+            else
+              echo "- **结论：** 构建或上传未完成，发布阶段不会执行。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     name: 发布 Release
@@ -340,6 +391,30 @@ jobs:
           gh release edit "$TAG" --draft=false
           echo "已发布 $TAG（exe + version.json）"
 
+      - name: 阶段 3 小结
+        if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSET: ${{ needs.prepare.outputs.asset }}
+        run: |
+          {
+            echo "## 阶段 3：发布 Release"
+            echo
+            echo "- **整体结果：** ${JOB_STATUS}"
+            echo "- **版本：** v${VERSION:-未计算}"
+            echo "- **标签：** ${TAG:-未获取}"
+            echo "- **产物：** ${ASSET:-未获取}"
+            if [[ "${JOB_STATUS}" == "success" ]]; then
+              echo "- **Release：** https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+              echo "- **结论：** Release 已发布，exe 与 version.json 已上传。"
+            else
+              echo "- **结论：** 发布未完成，请检查阶段日志。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   report:
     name: 汇总结果
     needs: [prepare, build, publish]
@@ -367,7 +442,7 @@ jobs:
             if [[ "${PUBLISH:-}" == "false" ]]; then
               echo "- **结论：** 本次只构建不发布。${REASON:-}"
             elif [[ "${BUILD_RESULT:-}" == "success" && "${PUBLISH_RESULT:-}" == "success" ]]; then
-              echo "- **结论：** v${VERSION} 已发布，version.json 已推回 main。"
+              echo "- **结论：** v${VERSION} 已发布，exe 与 version.json 已上传。"
             elif [[ "${BUILD_RESULT:-}" == "success" ]]; then
               echo "- **结论：** 构建通过但没有完成发布，请看阶段 3。"
             else
